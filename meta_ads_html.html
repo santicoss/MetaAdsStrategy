@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>META Ads Brief Builder</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50">
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState } = React;
+
+    const STEPS = ["Format", "Strategy", "Creative", "Generate"];
+    const AD_TYPES = ["Static Image", "Carousel", "Reel"];
+    const DIMENSIONS = {
+      "Static Image": ["1080×1350", "1080×1950"],
+      "Carousel": ["1080×1080"],
+      "Reel": ["1080×1920"],
+    };
+    const STAGES = ["Top of Funnel", "Middle of Funnel", "Bottom of Funnel"];
+    const OBJECTIVES = ["Awareness", "Traffic", "Leads", "Sales"];
+
+    const API_KEY = "YOUR_API_KEY_HERE"; // Replace with your Anthropic API key
+
+    function App() {
+      const [step, setStep] = useState(0);
+      const [loading, setLoading] = useState(false);
+      const [output, setOutput] = useState(null);
+      const [mode, setMode] = useState(null);
+      const [ideas, setIdeas] = useState(null);
+      const [selectedIdea, setSelectedIdea] = useState(null);
+      const [loadingIdeas, setLoadingIdeas] = useState(false);
+      const [copied, setCopied] = useState(false);
+      const [activeTab, setActiveTab] = useState("full");
+
+      const [form, setForm] = useState({
+        adType: "", stage: "", objective: "", campaignObjective: "",
+        theme: "", emotional: "", clientMessage: "", audience: "",
+        taskDesc: "", material: "", reference: "",
+      });
+
+      const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+
+      const canNext = () => {
+        if (step === 0) return form.adType;
+        if (step === 1) return form.stage && form.objective;
+        if (step === 2) return form.theme && form.emotional && form.audience;
+        return true;
+      };
+
+      const inputCls = "w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white";
+      const labelCls = "block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1 mt-4";
+      const btnPrimary = "px-5 py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition";
+      const btnSecondary = "px-5 py-2 bg-gray-100 text-gray-700 text-sm font-semibold rounded-lg hover:bg-gray-200 transition";
+      const chipCls = (active) => `px-4 py-2 rounded-lg text-sm font-medium border transition cursor-pointer ${active ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-600 border-gray-200 hover:border-blue-300"}`;
+
+      const buildBaseContext = (idea = null) => `
+You are a senior creative strategist briefing a content and design team for META ads.
+Your briefs must inspire, not over-direct. Leave creative space for the team to interpret and execute with their own craft.
+
+--- AD FORMAT ---
+Type: ${form.adType}
+Dimensions: ${DIMENSIONS[form.adType]?.join(" / ")}
+
+--- CAMPAIGN STRATEGY ---
+Funnel Stage: ${form.stage}
+Campaign Objective: ${form.objective}
+Custom Campaign Goal: ${form.campaignObjective || "Not specified"}
+Task Description: ${form.taskDesc || "Not specified"}
+
+--- CREATIVE DIRECTION ---
+Theme: ${form.theme}
+Emotional tone to convey: ${form.emotional}
+Brand/client message: ${form.clientMessage || "Not specified"}
+Target audience: ${form.audience}
+
+--- AVAILABLE MATERIAL ---
+${form.material || "No material provided — concept must work from scratch"}
+
+--- VISUAL REFERENCES ---
+${form.reference || "None provided — Claude should suggest references"}
+
+${idea ? `--- SELECTED CONCEPT ---\n${idea}` : ""}
+`;
+
+      const fetchIdeas = async () => {
+        setLoadingIdeas(true);
+        setIdeas(null);
+        setSelectedIdea(null);
+        try {
+          const res = await fetch("https://api.anthropic.com/v1/messages", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": API_KEY,
+              "anthropic-version": "2023-06-01",
+              "anthropic-dangerous-direct-browser-access": "true"
+            },
+            body: JSON.stringify({
+              model: "claude-sonnet-4-20250514",
+              max_tokens: 4000,
+              messages: [{
+                role: "user",
+                content: `${buildBaseContext()}
+
+Generate exactly 3 distinct creative concepts for this ad. Each concept should have:
+- A short punchy title (3-6 words)
+- 2-3 sentences describing the creative direction, mood, and approach
+
+Respond ONLY in this JSON format, no markdown, no extra text:
+[
+  { "title": "...", "description": "..." },
+  { "title": "...", "description": "..." },
+  { "title": "...", "description": "..." }
+]`
+              }]
+            })
+          });
+          const data = await res.json();
+          const text = data.content?.map(b => b.text || "").join("") || "[]";
+          const parsed = JSON.parse(text.replace(/```json|```/g, "").trim());
+          setIdeas(parsed);
+        } catch (e) {
+          setIdeas([{ title: "Error", description: "Could not generate ideas. Please try again." }]);
+        }
+        setLoadingIdeas(false);
+      };
+
+      const generateBrief = async (idea = null) => {
+        setLoading(true);
+        setOutput(null);
+        try {
+          const res = await fetch("https://api.anthropic.com/v1/messages", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": API_KEY,
+              "anthropic-version": "2023-06-01",
+              "anthropic-dangerous-direct-browser-access": "true"
+            },
+            body: JSON.stringify({
+              model: "claude-sonnet-4-20250514",
+              max_tokens: 4000,
+              messages: [{
+                role: "user",
+                content: `${buildBaseContext(idea)}
+
+Generate TWO versions of the creative brief, clearly separated.
+
+---
+# FULL BRIEF
+This is the internal version — detailed, strategic, complete. For the paid media team's reference and client alignment.
+
+Structure:
+
+**Campaign Goal**
+One sentence on what this ad needs to achieve.
+
+**Format & Specs**
+Ad type and dimensions.${form.adType === "Carousel" ? `
+
+**Carousel Structure**
+Recommend a number of cards and describe the narrative arc — what story are we telling across the sequence? Think of it as chapters: what does each card contribute to the whole? Don't prescribe the exact content of each card — suggest the emotional or narrative journey.` : ""}
+
+**The Idea**
+The core creative concept in 3-5 sentences. What is this ad about, emotionally and strategically?
+
+**Mood & Feeling**
+Describe the atmosphere, visual tone, and emotional world of this ad. Use evocative language.
+
+**What to Communicate**
+Key messages — what should the audience feel, think, or do after seeing this?
+
+**Creative Direction**
+Loose guidelines for content and design. What direction to explore, what to avoid. Leave space for creative interpretation.
+
+**Visual References**
+3-4 references (brands, campaigns, photographers, films, aesthetics) with a brief note on WHY each is relevant. If the user provided references, include and expand on them. Add your own.
+
+---
+# TEAM BRIEF
+This is the version to send to the content and design team. Short, open, inspiring. Give them the north star — not the roadmap. They are the creative experts. Your job is to orient them, not direct them.
+
+Structure:
+
+**What we need**
+One sentence. The ad format, the goal, who it's for.
+
+**The feeling**
+2-3 sentences max. What emotion should this ad create? What should someone feel when they see it?
+
+**What we're communicating**
+1-2 sentences. The core message — no more.
+${form.adType === "Carousel" ? `
+**The story** (Carousel)
+Brief narrative arc across the cards. How many cards, and what journey do they take the viewer on?
+` : ""}
+**Creative Direction**
+Concrete but not prescriptive. Include specific elements that must appear (e.g. job title, key benefits, CTA like "Apply Now") and any visual or copy must-haves. Keep it functional — what needs to be in the ad, not how to design it.
+
+**A few loose thoughts** *(just a suggestion — take it or leave it)*
+2-3 light creative pointers. Not instructions — just directions worth exploring. Frame them as possibilities, not mandates. e.g. "Could be interesting to explore...", "One angle that might work...", "Something to consider..."
+
+**References for inspiration**
+2-3 references with one line each on why they're relevant. Keep it loose.
+
+Keep the Team Brief tight — it should fit comfortably in a Slack message or short email.`
+              }]
+            })
+          });
+          const data = await res.json();
+          const text = data.content?.map(b => b.text || "").join("") || "Error generating brief.";
+          setOutput(text);
+        } catch (e) {
+          setOutput("Error connecting to API. Please try again.");
+        }
+        setLoading(false);
+      };
+
+      const splitOutput = (text) => {
+        const teamIdx = text.indexOf("# TEAM BRIEF");
+        if (teamIdx === -1) return { full: text, team: "" };
+        return { full: text.slice(0, teamIdx).trim(), team: text.slice(teamIdx).trim() };
+      };
+
+      const reset = () => {
+        setStep(0); setOutput(null); setMode(null);
+        setIdeas(null); setSelectedIdea(null);
+        setForm({ adType: "", stage: "", objective: "", campaignObjective: "", taskDesc: "", theme: "", emotional: "", clientMessage: "", audience: "", material: "", reference: "" });
+      };
+
+      // OUTPUT VIEW
+      if (output) {
+        const { full, team } = splitOutput(output);
+        const activeContent = activeTab === "full" ? full : team;
+        return (
+          <div className="min-h-screen bg-gray-50 p-4">
+            <div className="max-w-3xl mx-auto">
+              <div className="flex items-center justify-between mb-4">
+                <h1 className="text-xl font-bold text-gray-800">📋 {form.theme}</h1>
+                <div className="flex gap-2">
+                  <button onClick={() => { setOutput(null); setMode(null); setStep(3); }} className={btnSecondary}>← Edit</button>
+                  <button onClick={() => { navigator.clipboard.writeText(activeContent); setCopied(true); setTimeout(() => setCopied(false), 2000); }} className={btnSecondary}>{copied ? "✓ Copied!" : "Copy"}</button>
+                  <button onClick={reset} className={btnPrimary}>New Brief</button>
+                </div>
+              </div>
+              <div className="flex gap-1 mb-4 bg-gray-100 p-1 rounded-xl w-fit">
+                <button onClick={() => setActiveTab("full")} className={`px-4 py-2 rounded-lg text-sm font-semibold transition ${activeTab === "full" ? "bg-white text-gray-800 shadow-sm" : "text-gray-500 hover:text-gray-700"}`}>Full Brief</button>
+                <button onClick={() => setActiveTab("team")} className={`px-4 py-2 rounded-lg text-sm font-semibold transition ${activeTab === "team" ? "bg-white text-gray-800 shadow-sm" : "text-gray-500 hover:text-gray-700"}`}>✉️ Team Brief</button>
+              </div>
+              {activeTab === "team" && <p className="text-xs text-gray-400 mb-3">Ready to send to your content & design team.</p>}
+              <div className="bg-white rounded-xl border border-gray-200 p-6 text-sm text-gray-700 whitespace-pre-wrap leading-relaxed shadow-sm">{activeContent}</div>
+            </div>
+          </div>
+        );
+      }
+
+      // IDEAS VIEW
+      if (mode === "ideas") return (
+        <div className="min-h-screen bg-gray-50 p-4 pt-8">
+          <div className="max-w-2xl mx-auto">
+            <div className="mb-6">
+              <h1 className="text-2xl font-bold text-gray-900">Creative Concepts</h1>
+              <p className="text-sm text-gray-500 mt-1">Choose one to develop into a full brief</p>
+            </div>
+            {loadingIdeas && <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-sm text-gray-400 shadow-sm">Generating ideas...</div>}
+            {ideas && (
+              <div className="space-y-3 mb-6">
+                {ideas.map((idea, i) => (
+                  <button key={i} onClick={() => setSelectedIdea(i)} className={`w-full text-left p-4 rounded-xl border-2 transition ${selectedIdea === i ? "border-blue-600 bg-blue-50" : "border-gray-200 bg-white hover:border-blue-300"}`}>
+                    <p className={`font-bold text-sm mb-1 ${selectedIdea === i ? "text-blue-700" : "text-gray-800"}`}>{idea.title}</p>
+                    <p className="text-sm text-gray-600 leading-relaxed">{idea.description}</p>
+                  </button>
+                ))}
+              </div>
+            )}
+            {ideas && (
+              <div className="flex gap-3">
+                <button onClick={() => setMode(null)} className={btnSecondary}>← Back</button>
+                <button onClick={fetchIdeas} className={btnSecondary}>↻ New ideas</button>
+                <button onClick={() => generateBrief(ideas[selectedIdea] ? `${ideas[selectedIdea].title}: ${ideas[selectedIdea].description}` : null)} disabled={selectedIdea === null || loading} className={btnPrimary}>
+                  {loading ? "Generating..." : "Develop this brief →"}
+                </button>
+              </div>
+            )}
+            {!ideas && !loadingIdeas && (
+              <div className="flex gap-3">
+                <button onClick={() => setMode(null)} className={btnSecondary}>← Back</button>
+                <button onClick={fetchIdeas} className={btnPrimary}>Generate Ideas</button>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+
+      return (
+        <div className="min-h-screen bg-gray-50 flex items-start justify-center p-4 pt-8">
+          <div className="w-full max-w-2xl">
+            <div className="mb-6">
+              <h1 className="text-2xl font-bold text-gray-900">META Ads Brief Builder</h1>
+              <p className="text-sm text-gray-500 mt-1">Fill in the details — Claude will write the brief for your content & design team</p>
+            </div>
+            <div className="flex items-center mb-8">
+              {STEPS.map((s, i) => (
+                <div key={s} className="flex items-center flex-1">
+                  <div className={`flex items-center gap-2 ${i <= step ? "text-blue-600" : "text-gray-300"}`}>
+                    <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold border-2 ${i < step ? "bg-blue-600 border-blue-600 text-white" : i === step ? "border-blue-600 text-blue-600" : "border-gray-300 text-gray-300"}`}>
+                      {i < step ? "✓" : i + 1}
+                    </div>
+                    <span className="text-xs font-semibold hidden sm:block">{s}</span>
+                  </div>
+                  {i < STEPS.length - 1 && <div className={`flex-1 h-0.5 mx-2 ${i < step ? "bg-blue-600" : "bg-gray-200"}`} />}
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
+              {step === 0 && (
+                <div>
+                  <h2 className="text-lg font-bold text-gray-800 mb-5">Ad Format</h2>
+                  <label className={labelCls}>Ad Type *</label>
+                  <div className="flex flex-wrap gap-2 mt-1">
+                    {AD_TYPES.map(t => <button key={t} onClick={() => set("adType", t)} className={chipCls(form.adType === t)}>{t}</button>)}
+                  </div>
+                  {form.adType && (
+                    <div className="mt-4 bg-blue-50 border border-blue-100 rounded-lg px-4 py-3 text-sm text-blue-700">
+                      📐 Dimensions: <strong>{DIMENSIONS[form.adType].join("  /  ")}</strong>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {step === 1 && (
+                <div>
+                  <h2 className="text-lg font-bold text-gray-800 mb-5">Campaign Strategy</h2>
+                  <label className={labelCls}>Funnel Stage *</label>
+                  <div className="flex flex-col gap-2 mt-1">
+                    {STAGES.map(s => <button key={s} onClick={() => set("stage", s)} className={chipCls(form.stage === s)}>{s}</button>)}
+                  </div>
+                  <label className={labelCls}>Campaign Objective *</label>
+                  <div className="flex flex-wrap gap-2 mt-1">
+                    {OBJECTIVES.map(o => <button key={o} onClick={() => set("objective", o)} className={chipCls(form.objective === o)}>{o}</button>)}
+                  </div>
+                  <label className={labelCls}>Custom Campaign Goal <span className="text-gray-400 font-normal normal-case">(optional)</span></label>
+                  <textarea className={inputCls} rows={2} placeholder='e.g. "Generate quality leads who value the experience, not just the price"' value={form.campaignObjective} onChange={e => set("campaignObjective", e.target.value)} />
+                  <label className={labelCls}>Task Description <span className="text-gray-400 font-normal normal-case">(optional)</span></label>
+                  <textarea className={inputCls} rows={2} placeholder="Describe the specific task or request behind this campaign." value={form.taskDesc} onChange={e => set("taskDesc", e.target.value)} />
+                </div>
+              )}
+
+              {step === 2 && (
+                <div>
+                  <h2 className="text-lg font-bold text-gray-800 mb-5">Creative Direction</h2>
+                  <label className={labelCls}>Theme / Ad Title *</label>
+                  <input className={inputCls} placeholder='e.g. "Milliken Manor — The Perfect Wedding Venue"' value={form.theme} onChange={e => set("theme", e.target.value)} />
+                  <label className={labelCls}>Emotional Tone *</label>
+                  <textarea className={inputCls} rows={2} placeholder="e.g. Joy, excitement, trust, exclusivity..." value={form.emotional} onChange={e => set("emotional", e.target.value)} />
+                  <label className={labelCls}>Brand / Client Message <span className="text-gray-400 font-normal normal-case">(optional)</span></label>
+                  <textarea className={inputCls} rows={2} placeholder="e.g. We understand how important this moment is — and we'll make sure it is." value={form.clientMessage} onChange={e => set("clientMessage", e.target.value)} />
+                  <label className={labelCls}>Target Audience *</label>
+                  <input className={inputCls} placeholder="e.g. Couples aged 28-40 planning their wedding in the next 12 months" value={form.audience} onChange={e => set("audience", e.target.value)} />
+                </div>
+              )}
+
+              {step === 3 && (
+                <div>
+                  <h2 className="text-lg font-bold text-gray-800 mb-5">Material & References</h2>
+                  <label className={labelCls}>Available Material <span className="text-gray-400 font-normal normal-case">(optional)</span></label>
+                  <textarea className={inputCls} rows={2} placeholder="e.g. Professional photos, drone footage, behind-the-scenes video..." value={form.material} onChange={e => set("material", e.target.value)} />
+                  <label className={labelCls}>Visual References <span className="text-gray-400 font-normal normal-case">(optional)</span></label>
+                  <textarea className={inputCls} rows={2} placeholder="Brand names, campaigns, photographers, aesthetics..." value={form.reference} onChange={e => set("reference", e.target.value)} />
+                  <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 mt-5 text-sm space-y-1">
+                    <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Summary</p>
+                    <p><span className="text-gray-400">Format:</span> {form.adType} · {DIMENSIONS[form.adType]?.join(" / ")}</p>
+                    <p><span className="text-gray-400">Stage:</span> {form.stage} · <span className="text-gray-400">Objective:</span> {form.objective}</p>
+                    <p><span className="text-gray-400">Theme:</span> {form.theme}</p>
+                    <p><span className="text-gray-400">Audience:</span> {form.audience}</p>
+                  </div>
+                  <div className="mt-6">
+                    <p className="text-sm font-semibold text-gray-700 mb-3">How do you want to proceed?</p>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button onClick={() => setMode("ideas")} className="p-4 border-2 border-gray-200 rounded-xl text-left hover:border-blue-300 transition">
+                        <p className="font-bold text-sm text-gray-800">💡 Suggest ideas first</p>
+                        <p className="text-xs text-gray-500 mt-1">Claude gives you 2-3 concepts to choose from</p>
+                      </button>
+                      <button onClick={() => { setMode("direct"); generateBrief(); }} disabled={loading} className="p-4 border-2 border-gray-200 rounded-xl text-left hover:border-blue-300 transition disabled:opacity-40">
+                        <p className="font-bold text-sm text-gray-800">⚡ Generate brief directly</p>
+                        <p className="text-xs text-gray-500 mt-1">I know the direction — build the brief now</p>
+                      </button>
+                    </div>
+                    {loading && <p className="text-sm text-gray-400 mt-4 text-center">Generating your brief...</p>}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-between mt-8 pt-4 border-t border-gray-100">
+                {step > 0 ? <button onClick={() => setStep(step - 1)} className={btnSecondary}>← Back</button> : <div />}
+                {step < 3 && <button onClick={() => setStep(step + 1)} disabled={!canNext()} className={btnPrimary}>Next →</button>}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
